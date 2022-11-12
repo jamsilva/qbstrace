@@ -3,7 +3,7 @@
 #include <bpf/bpf_core_read.h>
 #include <bpf/bpf_tracing.h>
 #include <packet_types.h>
-#include <strace_args.h>
+#include <tracing_args.h>
 
 const char LICENSE[] SEC("license") = "Dual BSD/GPL";
 
@@ -50,8 +50,8 @@ const char LICENSE[] SEC("license") = "Dual BSD/GPL";
 #define PT_REGS_PARM6_CORE(x) BPF_CORE_READ(__PT_REGS_CAST(x), __PT_PARM6_REG)
 #define PT_SYSCALL_ID_CORE(x) BPF_CORE_READ(__PT_REGS_CAST(x), __PT_SYSCALL_ID)
 
-// This variable and the two following maps are configured by strace.user.c
-const volatile strace_args args;
+// This variable and the two following maps are configured by tracer.user.c
+const volatile tracing_args args;
 
 struct
 {
@@ -62,14 +62,14 @@ struct
 {
 	__uint(type,        BPF_MAP_TYPE_PERCPU_ARRAY);
 	__type(key,         uint32_t);
-	__type(value,       largest_strace_packet);
+	__type(value,       largest_tracer_packet);
 } temp_storage SEC(".maps");
 
-static __always_inline void fill_common_packet_data(strace_common_packet* data, strace_packet_tag tag, uint64_t tid_pid, uint64_t syscall_id)
+static __always_inline void fill_common_packet_data(common_tracer_packet* data, tracer_packet_tag tag, uint32_t pid, uint32_t tid, uint64_t syscall_id)
 {
 	data->tag = tag;
-	data->pid = (uint32_t) tid_pid;
-	data->tid = (uint32_t) (tid_pid >> 32);
+	data->pid = pid;
+	data->tid = tid;
 	data->syscall_id = syscall_id;
 	data->ktime = bpf_ktime_get_ns();
 }
@@ -84,36 +84,28 @@ static __always_inline void* packet_prepare(uint64_t size)
 	else
 		allocation = bpf_map_lookup_elem(&temp_storage, &zero);
 
-	if (allocation == NULL)
-		bpf_printk("Failure in packet_prepare - packet will be dropped.\n");
-
 	return allocation;
 }
 
 static __always_inline void packet_submit(void* ctx, void* data, uint64_t size)
 {
 	if (args.has_ringbuf)
-	{
 		bpf_ringbuf_submit(data, 0);
-		return;
-	}
-
-	long err = bpf_perf_event_output(ctx, &event_buffer, BPF_F_CURRENT_CPU, data, size);
-
-	if (err != 0)
-		bpf_printk("Failure in packet_submit - packet will be dropped.\n");
+	else
+		bpf_perf_event_output(ctx, &event_buffer, BPF_F_CURRENT_CPU, data, size);
 }
 
 SEC("raw_tracepoint/sys_enter")
-int BPF_PROG(handle_sys_enter, struct pt_regs* regs, long syscall_id)
+int BPF_PROG(handle_sys_enter, struct pt_regs* regs __attribute__((unused)), long syscall_id)
 {
 	uint64_t tid_pid = bpf_get_current_pid_tgid();
 	uint32_t pid = (uint32_t) tid_pid;
+	uint32_t tid = (uint32_t) (tid_pid >> 32);
 
-	if ((args.mode == MODE_TRACE_ONE_PROCESS) && (pid != args.pid))
+	if ((args.mode == TRACING_MODE_ONE_PROCESS) && (pid != args.id))
 		return 0;
 
-	if ((args.mode == MODE_TRACE_ALL_BUT_STRACE) && (pid == args.pid))
+	if ((args.mode == TRACING_MODE_ALL_BUT_TRACER) && (pid == args.id))
 		return 0;
 
 	sys_enter_packet* data = packet_prepare(sizeof(sys_enter_packet));
@@ -121,7 +113,7 @@ int BPF_PROG(handle_sys_enter, struct pt_regs* regs, long syscall_id)
 	if (data == NULL)
 		return 0;
 
-	fill_common_packet_data((void*) data, TAG_SYS_ENTER, tid_pid, syscall_id);
+	fill_common_packet_data((void*) data, TAG_SYS_ENTER, pid, tid, syscall_id);
 	packet_submit(ctx, data, sizeof(sys_enter_packet));
 	return 0;
 }
@@ -131,11 +123,12 @@ int BPF_PROG(handle_sys_exit, struct pt_regs* regs, long retval)
 {
 	uint64_t tid_pid = bpf_get_current_pid_tgid();
 	uint32_t pid = (uint32_t) tid_pid;
+	uint32_t tid = (uint32_t) (tid_pid >> 32);
 
-	if ((args.mode == MODE_TRACE_ONE_PROCESS) && (pid != args.pid))
+	if ((args.mode == TRACING_MODE_ONE_PROCESS) && (pid != args.id))
 		return 0;
 
-	if ((args.mode == MODE_TRACE_ALL_BUT_STRACE) && (pid == args.pid))
+	if ((args.mode == TRACING_MODE_ALL_BUT_TRACER) && (pid == args.id))
 		return 0;
 
 	sys_exit_packet* data = packet_prepare(sizeof(sys_exit_packet));
@@ -143,7 +136,7 @@ int BPF_PROG(handle_sys_exit, struct pt_regs* regs, long retval)
 	if (data == NULL)
 		return 0;
 
-	fill_common_packet_data((void*) data, TAG_SYS_EXIT, tid_pid, PT_SYSCALL_ID_CORE(regs));
+	fill_common_packet_data((void*) data, TAG_SYS_EXIT, pid, tid, PT_SYSCALL_ID_CORE(regs));
 	data->retval = retval;
 	packet_submit(ctx, data, sizeof(sys_exit_packet));
 	return 0;

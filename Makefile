@@ -19,12 +19,14 @@ INCLUDE_OUTPUT     := $(OUTPUT)/include
 INCLUDE_OUTPUT_ABS := $(abspath $(INCLUDE_OUTPUT))
 
 BPFCC   ?= clang
-INSTALL ?= install
 BPFTOOL ?= $(BPFTOOL_BINARY)
+INSTALL ?= install
+OBJCOPY ?= objcopy
 
-DEBUG    ?=
-INCLUDES := -I$(abspath libbpf/include/uapi) -I$(abspath include) -I$(LIBBPF_OUTPUT_ABS)/include
-CFLAGS   ?= -g -Wall -O$(if $(DEBUG),0,2)
+DEBUG       ?=
+INCLUDES    := -I$(abspath libbpf/include/uapi) -I$(abspath include) -I$(LIBBPF_OUTPUT_ABS)/include
+BASE_CFLAGS := -g -Wall -Wextra -Werror
+CFLAGS      ?= -O$(if $(DEBUG),0,2)
 
 ARCH ?= $(shell uname -m			\
 		| sed 's/x86_64/x86/'		\
@@ -52,25 +54,26 @@ else
 endif
 
 OBJ_FILES := $(OUTPUT)/test_features.user.o \
-	     $(OUTPUT)/strace.user.o \
+	     $(OUTPUT)/tracer.user.o \
+	     $(OUTPUT)/util.o \
 	     $(OUTPUT)/main.o
 
 SHARED_INCLUDES := include/packet_types.h \
-		   include/strace_args.h
+		   include/tracing_args.h
 
 .PHONY: all
-all: strace
+all: qbstrace
 
 .PHONY: clean
 clean:
 	$(call msg,CLEAN)
-	$(Q)rm -f strace
+	$(Q)rm -f qbstrace qbstrace.dbg
 	$(Q)rm -rf $(OUTPUT)
 
 .PHONY: cleanout
 cleanout:
 	$(call msg,CLEANOUT)
-	$(Q)rm -f strace $(wildcard $(OUTPUT)/*.o) $(wildcard $(OUTPUT)/*.bpfo)
+	$(Q)rm -f qbstrace qbstrace.dbg $(wildcard $(OUTPUT)/*.o) $(wildcard $(OUTPUT)/*.bpfo)
 	$(Q)rm -rf $(INCLUDE_OUTPUT)
 
 .PHONY: mostlyclean
@@ -82,7 +85,7 @@ mostlyclean:
 install: all
 	$(call msg,INSTALL)
 	$(Q)mkdir -p $(DESTDIR)$(bindir)/
-	$(Q)$(INSTALL) -pt $(DESTDIR)$(bindir)/ strace
+	$(Q)$(INSTALL) -pt $(DESTDIR)$(bindir)/ qbstrace
 
 # Checkout submodules
 $(LIBBPF_SRC) $(BPFTOOL_SRC):
@@ -114,7 +117,7 @@ $(BPFTOOL_BINARY): $(BPFTOOL_SRC) $(LIBBPF_STATIC_LIB) | $(BPFTOOL_OUTPUT)/boots
 # Build BPF object files
 $(OUTPUT)/%.bpf.o: bpf/%.bpf.c $(SHARED_INCLUDES) $(LIBBPF_STATIC_LIB) | $(OUTPUT)
 	$(call msg,BPFCC,$@)
-	$(Q)$(BPFCC) -g -O2 -target bpf -D__TARGET_ARCH_$(ARCH) $(INCLUDES)	\
+	$(Q)$(BPFCC) $(BASE_CFLAGS) -O2 -target bpf -D__TARGET_ARCH_$(ARCH) $(INCLUDES)	\
 		     -Ivmlinux/$(ARCH) -c $(filter %.c,$^) -o $@
 
 # Link together BPF object files and generate BPF skeleton
@@ -128,17 +131,25 @@ $(INCLUDE_OUTPUT)/%.skel.h: $(OUTPUT)/%.bpf.o | $(INCLUDE_OUTPUT) $(BPFTOOL)
 $(OUTPUT)/%.user.o: user/%.user.c $(INCLUDE_OUTPUT)/%.skel.h include/%.h \
 		     $(SHARED_INCLUDES) | $(OUTPUT)
 	$(call msg,CC,$@)
-	$(Q)$(CC) $(CFLAGS) $(INCLUDES) -I$(INCLUDE_OUTPUT_ABS) -c $(filter %.c,$^) -o $@
+	$(Q)$(CC) $(BASE_CFLAGS) $(CFLAGS) $(INCLUDES) -I$(INCLUDE_OUTPUT_ABS)	\
+		  -c $(filter %.c,$^) -o $@
 
 # Build application object files
 $(OUTPUT)/%.o: src/%.c $(wildcard include/*.h) | $(OUTPUT)
 	$(call msg,CC,$@)
-	$(Q)$(CC) $(CFLAGS) $(INCLUDES) -I$(INCLUDE_OUTPUT_ABS) -c $(filter %.c,$^) -o $@
+	$(Q)$(CC) $(BASE_CFLAGS) $(CFLAGS) $(INCLUDES) -I$(INCLUDE_OUTPUT_ABS)	\
+		  -c $(filter %.c,$^) -o $@
 
-# Build strace application binary
-strace: $(OBJ_FILES) $(LIBBPF_STATIC_LIB)
+# Build qbstrace application binary
+qbstrace: $(OBJ_FILES) $(LIBBPF_STATIC_LIB)
 	$(call msg,BINARY,$@)
-	$(Q)$(CC) $(CFLAGS) $^ -pthread -lelf -lz -o $@
+	$(Q)$(CC) $^ -pthread -lelf -lz -o $@
+	$(call msg,DEBUGSYM,$@.dbg)
+	$(Q)$(OBJCOPY) --only-keep-debug $@ $@.dbg
+	$(call msg,STRIPDBG,$@)
+	$(Q)$(OBJCOPY) --strip-debug $@
+	$(call msg,DBGLINK,$@)
+	$(Q)$(OBJCOPY) --add-gnu-debuglink=$@.dbg $@
 
 # Delete failed targets
 .DELETE_ON_ERROR:
