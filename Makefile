@@ -100,18 +100,18 @@ $(OUTPUT) $(LIBBPF_OUTPUT)/include $(BPFTOOL_OUTPUT)/bootstrap $(INCLUDE_OUTPUT)
 # Build libbpf
 $(LIBBPF_STATIC_LIB): $(LIBBPF_SRC) | $(LIBBPF_OUTPUT)/include
 	$(call msg,LIBBPF,$@)
-	$(Q)$(MAKE) -C $(LIBBPF_SRC) BUILD_STATIC_ONLY=1		\
-		    OBJDIR=$(LIBBPF_OUTPUT_ABS)/obj			\
-		    DESTDIR=$(LIBBPF_OUTPUT_ABS) INCLUDEDIR= LIBDIR=	\
-		    UAPIDIR= EXTRA_CFLAGS="-g -O$(if $(DEBUG),0,2)"	\
+	$(Q)$(MAKE) -C $(LIBBPF_SRC) BUILD_STATIC_ONLY=1			\
+		    OBJDIR=$(LIBBPF_OUTPUT_ABS)/obj				\
+		    DESTDIR=$(LIBBPF_OUTPUT_ABS) INCLUDEDIR= LIBDIR=		\
+		    UAPIDIR= EXTRA_CFLAGS="-g -O$(if $(DEBUG),0,2) -Wno-error"	\
 		    install
 	$(Q)mv $(LIBBPF_OUTPUT_ABS)/bpf $(LIBBPF_OUTPUT_ABS)/include
 
 # Build bpftool
 $(BPFTOOL_BINARY): $(BPFTOOL_SRC) $(LIBBPF_STATIC_LIB) | $(BPFTOOL_OUTPUT)/bootstrap
 	$(call msg,BPFTOOL,$@)
-	$(Q)$(MAKE) ARCH= CROSS_COMPILE= BPF_DIR=$(LIBBPF_SRC_ABS)	\
-		    OUTPUT=$(BPFTOOL_OUTPUT_ABS)/			\
+	$(Q)$(MAKE) ARCH= CROSS_COMPILE= BPF_DIR=$(LIBBPF_SRC_ABS)		\
+		    OUTPUT=$(BPFTOOL_OUTPUT_ABS)/ EXTRA_CFLAGS="-Wno-error"	\
 		    -C $(BPFTOOL_SRC) bootstrap
 
 # Build BPF object files

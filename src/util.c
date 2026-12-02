@@ -7,18 +7,6 @@
 #include <sys/wait.h>
 #include <util.h>
 
-void remove_rlimit_memlock()
-{
-	struct rlimit r;
-	r.rlim_cur = r.rlim_max = RLIM_INFINITY;
-
-	if (setrlimit(RLIMIT_MEMLOCK, &r) == 0)
-		return;
-
-	fputs("Failed to set RLIMIT_MEMLOCK value!\n", stderr);
-	exit(1);
-}
-
 uint32_t launch_stopped_process(int argc __attribute__((unused)), char* const* argv)
 {
 	pid_t child = fork();

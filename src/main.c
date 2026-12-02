@@ -57,7 +57,6 @@ int main(int argc, char* const* argv)
 		}
 	}
 
-	remove_rlimit_memlock();
 	features f;
 	test_features(&f);
 	tracing_args a;
